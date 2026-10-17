@@ -19,7 +19,7 @@ Python 3.11 or newer.
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"        # installs openminion>=0.1.4,<0.2 and pytest; 0.1.5 is the tested release
+pip install -e ".[dev]"        # installs openminion>=0.1.4,<0.2 and pytest; 0.1.7 is the tested release
 ```
 
 For `doctor` you need a checkout of the project to test and an `agents.json` that works for you
@@ -154,7 +154,8 @@ Smokejack's own agent is built with the SDK, which is also a test of it:
 
 Four workarounds are applied at runtime and written to the report under "Diagnosis agent".
 The exposure workaround (1) is **probed first** and only applied when needed; the others are cheap and always on.
-Smokejack runs on 0.1.4 and 0.1.5; the workaround that 0.1.5 made unnecessary is skipped there:
+Smokejack runs on 0.1.4 to 0.1.7. Each workaround is probed first and the native path is used when the installed
+release has fixed the problem (0.1.5 for #248, 0.1.6 for #269 and #270):
 
 1. **Tool exposure (#248).** On 0.1.4 a `@tool` function is registered but hidden from the model (`profile_inactive`).
    Smokejack registers the tools the way `Agent` does (including the exposure profiles that 0.1.5 attaches to each tool
@@ -163,18 +164,23 @@ Smokejack runs on 0.1.4 and 0.1.5; the workaround that 0.1.5 made unnecessary is
    reason codes seen before. Live: `exposure_profile` on 0.1.4, `native` on 0.1.5.
 2. **Tools return dicts (#249).** A `str` return value was dropped by 0.1.4. #249 is closed in 0.1.5; Smokejack still
    returns dicts, which work on both, and we did not re-test `str` returns.
-3. **No-tool turns (`Agent(tools=[])`, #269).** An empty tool list gives the model every built-in tool, and the runtime
-   rejects an empty allowlist. Still open on 0.1.5. For turns that must not use tools, Smokejack passes one inert tool
-   that is hidden from the model.
+3. **No-tool turns (`Agent(tools=[])`, #269).** On 0.1.4 and 0.1.5 an empty tool list gives the model every built-in
+   tool, and the runtime rejects an explicit empty allowlist. Fixed in 0.1.6: `tools=[]` means no tools. Smokejack checks
+   whether `Agent(tools=[])` puts `allowed_tools=[]` in the payload. If it does, it uses `tools=[]`; if not, it passes one
+   inert tool that is hidden from the model.
 4. **Policy risk for late tools.** Tools added by `Agent` after the runtime is built have no risk spec, so the policy
    treats `READ_ONLY` tools as "write" and asks to confirm them. Smokejack registers the spec that
    `derive_tool_risk_spec` would have produced.
 
-Approvals (#270, open on 0.1.5; the 0.1.5 run shows "0 through approval_callback, 2 as a text confirmation reply"):
-an action-policy confirmation comes back as reply text ("Policy confirmation required ... Reply exactly
-yes or allow_once"). It does not reach `approval_callback` and it is not a stream approval chunk. Smokejack passes an
-`approval_callback` anyway, then reads the confirmation prompt from the reply, asks you y/N (or auto-approves with `--yes`), and answers
-`allow_once` or `deny` in the same session. The report counts how many approvals came through each route.
+Approvals (#270): on 0.1.4 and 0.1.5 an action-policy confirmation comes back as reply text ("Policy confirmation
+required ... Reply exactly yes or allow_once") and `approval_callback` is never called. Since 0.1.6 the callback is called.
+Smokejack always passes an `approval_callback`. If the reply still contains a confirmation prompt, it reads the prompt,
+asks you y/N (or auto-approves with `--yes`), and answers `allow_once` or `deny` in the same session. The report counts
+how many approvals came through each route (0.1.7 run: 1 through the callback, 0 as text).
+
+Tool results: a tool that returns a dict with a `status` key is read by the runtime as the tool outcome, and any value
+other than `ok`, `success` or `running` is reported as a failure even though the function ran. Smokejack's tools return
+`{"ok": ...}` instead.
 An exact-name `ask` rule for `save_issue_draft` is added to the diagnosis agent's own temporary `agents.json`. In the same
 file Smokejack turns off memory, fact extraction, reflection and missions, which add model calls that a read-only
 investigation does not need.
@@ -185,22 +191,23 @@ checkout (`<repo>`), temporary homes, host names, IP addresses and e-mail addres
 
 ### Example
 
-Trimmed from a real run against OpenMinion 0.1.5 (`xiaomi/mimo-v2.6-flash` through OpenRouter, 9 steps, about 6.5 minutes,
-`--yes`). The 0.1.4 run (an earlier revision of the check file) gave 2 passed, 7 failed.
+Trimmed from a real run against OpenMinion 0.1.7 (`xiaomi/mimo-v2.6-flash` through OpenRouter, 9 steps, about 12 minutes
+including one diagnosis, `--yes`). The 0.1.4 run (an earlier revision of the check file) gave 2 passed, 7 failed; 0.1.5
+gave 6 passed, 3 failed.
 
 ```text
 6 passed (3 with a fix confirmed), 3 failed (2 model-dependent), 0 could not run
 
 | Step | Status | Exit | Time | Triage | Failed assertions |
-| `doctor_check_turn`      | PASS | 0 | 27.6s  | -                                  | - |
-| `quickstart`             | PASS | 0 | 20.8s  | fixed in 0.1.5: #248               | - |
-| `tool_agent`             | PASS | 0 | 59.8s  | fixed in 0.1.5: #248               | - |
-| `structured_output`      | FAIL | 1 | 105.7s | model-dependent                    | output does not match /TurnTimeoutError/; exit code == 0 ... |
-| `sessions`               | PASS | 0 | 53.5s  | -                                  | - |
-| `delegation_handoff`     | FAIL | 0 | 30.7s  | unexplained (fixed in 0.1.5: #257) | ... tool.execution.completed where tool_name == 'transfer_to_researcher' ... |
-| `delegation_subagent`    | PASS | 0 | 22.9s  | -                                  | - |
-| `error_handling`         | FAIL | 2 | 26.7s  | model-dependent                    | exit code == 0; stdout matches /"answer":\s*"/ ... |
-| `error_handling_bad_key` | PASS | 1 | 19.1s  | fixed in 0.1.5: #251               | - |
+| `doctor_check_turn`      | PASS | 0 | 28.8s  | -                                  | - |
+| `quickstart`             | PASS | 0 | 91.1s  | fixed in 0.1.5: #248               | - |
+| `tool_agent`             | PASS | 0 | 78.0s  | fixed in 0.1.5: #248               | - |
+| `structured_output`      | FAIL | 2 | 83.8s  | model-dependent                    | exit code == 0; stdout matches /"decision":\s*"/ ... |
+| `sessions`               | PASS | 0 | 310.1s | -                                  | - |
+| `delegation_handoff`     | FAIL | 0 | 42.8s  | unexplained (fixed in 0.1.5: #257) | ... tool.execution.completed where tool_name == 'transfer_to_researcher' ... |
+| `delegation_subagent`    | PASS | 0 | 41.9s  | -                                  | - |
+| `error_handling`         | FAIL | 2 | 33.0s  | model-dependent                    | exit code == 0; stdout matches /"answer":\s*"/ ... |
+| `error_handling_bad_key` | PASS | 1 | 6.1s   | fixed in 0.1.5: #251               | - |
 ```
 
 `smokejack compare` on the 0.1.4 and 0.1.5 reports:
@@ -216,13 +223,28 @@ Trimmed from a real run against OpenMinion 0.1.5 (`xiaomi/mimo-v2.6-flash` throu
 | `error_handling_bad_key` | FAIL | PASS | #251 | fixed in 0.1.5 |
 ```
 
-The `delegation_handoff` step is the interesting one. On 0.1.4 the handoff tool was hidden (#257). On 0.1.5 it is exposed
-(that assertion passes), but in 3 of 4 runs the call then stopped at a policy confirmation ("Risk: financial ... Reply
-exactly yes or allow_once"), and in the fourth the model did not call the tool. The diagnosis agent found the
-`REQUIRE_CONFIRMATION` policy event in the telemetry. The draft finding is in the docs, not filed.
+Comparing 0.1.5 with 0.1.7 gives the same pass/fail result for all nine steps (6 passed, 3 failed both times).
 
-The whole run is not expected to be green: `model-dependent` steps change from run to run, and the handoff step is a
-new failure that 0.1.5 uncovered.
+OpenMinion issues this project reported, and their status:
+
+| Issue | What | Status |
+| --- | --- | --- |
+| #248 | `@tool` hidden from the model | fixed in 0.1.5 |
+| #251 | provider failure returned as success | fixed in 0.1.5 |
+| #257 | handoff tools hidden | fixed in 0.1.5 |
+| #260 | `TurnTimeoutError` not exported | fixed in 0.1.5 |
+| #269 | `Agent(tools=[])` gives the model every tool | fixed in 0.1.6 |
+| #270 | `approval_callback` not called for confirmations | fixed in 0.1.6 |
+| N3 (being filed) | handoff `transfer_to_*` stops at "Risk: financial" | seen on 0.1.5; not seen on 0.1.7, see below |
+
+The `delegation_handoff` step is the one that keeps failing. On 0.1.4 the handoff tool was hidden (#257). On 0.1.5 it is
+exposed, but in 3 of 4 runs the call then stopped at a policy confirmation ("Risk: financial ... Reply exactly yes or
+allow_once"). We think the risk label comes from `PolicyCtl._infer_risk` guessing from substrings of the tool name (N3).
+On 0.1.7 the one run we made ended differently: the model never called the tool and answered that no plan was attached.
+That does not show N3 is fixed, only that this run did not reach it.
+
+The whole run is not expected to be green: `model-dependent` steps change from run to run, and timings on a hosted
+model vary a lot (`sessions` took 53 s on 0.1.5 and 310 s on 0.1.7).
 
 ## `smokejack gate`
 

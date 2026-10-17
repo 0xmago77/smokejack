@@ -86,9 +86,21 @@ def build_inert_tool() -> Callable[..., Any]:
         idempotent=True,
     )
     def no_tool_needed() -> dict:
-        return {"status": "unused"}
+        return {"ok": True, "note": "unused"}
 
     return no_tool_needed
+
+
+def empty_tools_is_native() -> bool:
+    """True if ``Agent(tools=[])`` sends an empty allowlist, which 0.1.6+ turns into "no tools" (#269).
+
+    0.1.4/0.1.5 treat the empty list as "no restriction" and leave ``allowed_tools`` out of the payload.
+    """
+    try:
+        payload = Agent(tools=[])._build_payload("probe")
+    except Exception:  # internals moved: use the inert-tool fallback, which works everywhere
+        return False
+    return payload.get("allowed_tools") == []
 
 
 def _is_secret_file(path: Path) -> bool:
@@ -247,7 +259,7 @@ def build_tools(ctx: DiagContext) -> list[Callable[..., Any]]:
     def save_issue_draft(step_id: str, title: str, suspected_cause: str, suggested_fix: str = "") -> dict:
         r = ctx.results.get(step_id)
         if r is None:
-            return {"status": "error", "error": f"unknown step id {step_id!r}"}
+            return {"ok": False, "error": f"unknown step id {step_id!r}"}
         try:
             body = build_issue_draft(
                 r, env=ctx.env, title=title, root_cause=suspected_cause, suggested_fix=suggested_fix,
@@ -259,9 +271,9 @@ def build_tools(ctx: DiagContext) -> list[Callable[..., Any]]:
         except Exception as exc:  # OpenMinion hides a raised error as a bare "Tool execution failed"
             ctx.trace.append(f"save_issue_draft failed: {type(exc).__name__}: {exc}")
             ctx.draft_errors.append(f"{type(exc).__name__}: {exc}")
-            return {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
+            return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
         ctx.drafts[step_id] = fname
-        return {"status": "saved", "file": f"issues/{fname}"}
+        return {"ok": True, "file": f"issues/{fname}"}
 
     return [step_evidence, read_source, grep_source, search_upstream, save_issue_draft]
 
@@ -551,6 +563,7 @@ class DiagnosisSession:
         self.home = seed_diag_home(home_template, turn_timeout_s=timeout_s)
         self.tools = build_tools(ctx)
         self.inert = build_inert_tool()
+        self.empty_tools_native = empty_tools_is_native()
         self._env_cm = _env("OPENMINION_HOME", str(self.home))
         self._env_cm.__enter__()
         self.runtime = APIRuntime.from_config_path(None, logging_mode="interactive")
@@ -572,10 +585,11 @@ class DiagnosisSession:
 
     def _agent(self, session_id: str, *, forced: list[str], tools: list, output_type=Diagnosis,
                instructions: str = INSTRUCTIONS) -> Agent:
-        # Agent(tools=[]) is falsy: the SDK sends no allowlist and the model gets every built-in tool
-        # (code.grep, file.read, exec.run ...). An empty allowlist is rejected by the runtime. So a turn
-        # that should use no tools gets one inert tool instead.
-        tools = tools or [self.inert]
+        # 0.1.6+: Agent(tools=[]) means no tools. 0.1.4/0.1.5 send no allowlist for an empty list, so the
+        # model gets every built-in tool (code.grep, file.read, exec.run ...), and the runtime rejects an
+        # explicit empty allowlist. There a turn that should use no tools gets one inert tool instead.
+        if not tools and not self.empty_tools_native:
+            tools = [self.inert]
         return Agent(
             runtime=self.runtime,
             instructions=instructions,

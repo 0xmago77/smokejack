@@ -1,4 +1,4 @@
-# What we learned building on OpenMinion 0.1.4 and 0.1.5
+# What we learned building on OpenMinion 0.1.4 to 0.1.7
 
 Feedback from building Smokejack on the Python SDK, in the order a new builder hits it. Every item says what
 we saw. Issue numbers are on `openminion/openminion`. All numbers come from runs with `xiaomi/mimo-v2.6-flash`
@@ -18,8 +18,8 @@ same day, fixed in 0.1.5 on 15 October. We then re-ran Smokejack on 0.1.5 (`smok
 | #258 | turn keeps running after a timeout | closed; one timeout in `error_handling` stopped at 94 s for a 90 s limit |
 | #260 | `TurnTimeoutError` not exported | closed; imports from `openminion.api`, `error_handling.py` catches it |
 | #259, #261, #262 | `tool()` options, `resolve_approval`, `risk_levels` | closed upstream; not exercised by Smokejack runs |
-| #269 | `Agent(tools=[])` gives every tool | open; still reproduces (the diagnosis agent still needs the inert tool) |
-| #270 | `approval_callback` not called for confirmations | open; the 0.1.5 report shows 0 callback approvals, 2 text confirmations |
+| #269 | `Agent(tools=[])` gives every tool | open on 0.1.5; fixed in 0.1.6 (`tools=[]` means no tools; checked on 0.1.7 with a live turn: 0 tool calls) |
+| #270 | `approval_callback` not called for confirmations | open on 0.1.5 (0 callback approvals, 2 text confirmations); fixed in 0.1.6 (0.1.7 report: 1 callback approval, 0 text) |
 
 Result on the same model and check file: 2 of 9 steps passed on 0.1.4, 6 of 9 on 0.1.5. Of the 4 steps that moved from
 FAIL to PASS, three are tied to issues above (#248 twice, #251) and one (`sessions`) depends on the model and passed in
@@ -32,6 +32,16 @@ Risk: financial, Side effects: external_account". In 3 of 4 runs we saw this; in
 tool. So the documented handoff example still does not finish in a default setup, and with #270 open the caller has no
 callback for the confirmation. Smokejack reports the step as failing for a new reason ("unexplained (fixed in 0.1.5:
 #257)"). The cause of the "financial" label is not traced (we guess the run-scoped handoff family has no registered risk).
+
+### 0.1.7
+
+The 0.1.7 run (`smokejack-out/compare-015-017.md`) has the same pass/fail table as 0.1.5: 6 passed, 3 failed. #269 and
+#270 are fixed in 0.1.6 and Smokejack now takes the native path for both. `delegation_handoff` failed again, but the
+model never called the tool, so N3 was neither seen nor ruled out.
+
+One new finding, not filed: a tool that returns a dict with a `status` key (for example `{"status": "done"}`) runs its
+body, but the runtime reads `status` as the tool outcome and reports `Tool execution failed` for any value other than
+`ok`, `success` or `running`. Smokejack's own `save_issue_draft` did this. The tools now return `{"ok": ...}`.
 
 Smaller 0.1.5 observation: `structured_output.py` and `sessions.py` still end in a traceback when a turn times out; only
 `error_handling.py` catches `TurnTimeoutError`.
@@ -84,7 +94,7 @@ failed tool: a handler that raised showed only `Tool execution failed` with no t
 `Agent.run(approval_callback=...)` is accepted, and the signature suggests it decides on dangerous tools. It
 was never called for an `action_policy` confirmation. The turn ends with reply text, "Policy confirmation
 required ... Reply exactly yes or allow_once", and the tool runs after a second `run("allow_once")`. In the
-code the callback is used for sidecar autostart. Filed as #270 and still open on 0.1.5. With `output_type=...` the confirmation text raises `AgentOutputValidationError`, which is how
+code the callback is used for sidecar autostart. Filed as #270, fixed in 0.1.6 (the callback is called now). On 0.1.4 and 0.1.5, with `output_type=...` the confirmation text raises `AgentOutputValidationError`, which is how
 `structured_output.py` failed once. Smokejack reads the prompt text and answers it; a structured pending-approval field
 on the result would remove that.
 
@@ -97,7 +107,7 @@ approval bypasses, only unclear errors.
 An empty list is falsy, so the SDK sends no allowlist. A turn that was meant to produce JSON only ran
 `code.grep` and `file.read`. A runtime-level empty allowlist is rejected unless `tool_choice` is `none`, and
 `Agent` does not expose `tool_choice`. Smokejack passes one inert tool that is hidden from the model.
-Filed as #269, open on 0.1.5.
+Filed as #269, fixed in 0.1.6; Smokejack keeps the inert tool for 0.1.4 and 0.1.5.
 
 ## 6. `policy.yaml` is ignored by agent turns
 

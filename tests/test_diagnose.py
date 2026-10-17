@@ -106,7 +106,7 @@ def test_grep_source(ctx):
 def test_save_issue_draft_writes_a_redacted_draft(ctx):
     out = tools_by_name(ctx)["save_issue_draft"](
         "tool_agent", "lookup_order is never exposed", f"cause at {ctx.repo}/src/a.py", "register an exposure profile")
-    assert out == {"status": "saved", "file": "issues/tool-agent.md"}
+    assert out == {"ok": True, "file": "issues/tool-agent.md"}
     text = (ctx.issues_dir / "tool-agent.md").read_text()
     for section in ("**Environment**", "**Steps to reproduce**", "**Expected**", "**Actual**", "**Impact**",
                     "**Evidence**", "**Suggestions**"):
@@ -114,7 +114,7 @@ def test_save_issue_draft_writes_a_redacted_draft(ctx):
     assert "OpenMinion 0.1.4" in text and "python examples/sdk/tool_agent.py" in text
     assert "<repo>/src/a.py" in text and str(ctx.repo) not in text and "/home/someone" not in text
     assert ctx.drafts == {"tool_agent": "tool-agent.md"}
-    assert tools_by_name(ctx)["save_issue_draft"]("ghost", "t", "c")["status"] == "error"
+    assert tools_by_name(ctx)["save_issue_draft"]("ghost", "t", "c")["ok"] is False
 
 
 def test_search_upstream_tool_uses_the_cache_layer(ctx):
@@ -407,3 +407,41 @@ def test_turn_timeout_is_named_in_the_error_line():
 
     assert dg.describe_error("draft turn", dg.TurnTimeoutError("90s")) == "draft turn: turn timeout (90s)"
     assert dg.describe_error("structuring", ValueError("bad")) == "structuring: ValueError: bad"
+
+
+def test_empty_tools_probe_matches_the_installed_agent():
+    """0.1.6+ sends allowed_tools=[] for tools=[]; 0.1.4/0.1.5 leave the key out (#269)."""
+    from openminion import Agent
+    payload = Agent(tools=[])._build_payload("x")
+    assert dg.empty_tools_is_native() == (payload.get("allowed_tools") == [])
+
+
+@pytest.mark.parametrize("native, expected", [(True, []), (False, ["no_tool_needed"])])
+def test_no_tool_turn_uses_empty_list_natively_and_the_inert_tool_otherwise(session, native, expected):
+    session.empty_tools_native = native
+    session._agent("s-1", forced=[], tools=[])
+    assert FakeAgent.instances[-1].tool_names == expected
+
+
+def test_turns_with_real_tools_never_get_the_inert_tool(session):
+    for native in (True, False):
+        session.empty_tools_native = native
+        session._agent("s-2", forced=[], tools=session.tools)
+        assert "no_tool_needed" not in FakeAgent.instances[-1].tool_names
+
+
+def test_probe_falls_back_to_the_inert_tool_when_agent_internals_move(monkeypatch):
+    class Broken:
+        def __init__(self, **kw):
+            pass
+    monkeypatch.setattr(dg, "Agent", Broken)
+    assert dg.empty_tools_is_native() is False
+
+
+def test_tool_results_do_not_use_a_status_key(ctx):
+    """The runtime reads a "status" key as the tool outcome and treats any value but ok/success as a failure
+    (0.1.7, modules/brain/adapters/tool/results.py). Results use "ok" instead."""
+    tools = tools_by_name(ctx)
+    results = [tools["save_issue_draft"]("ghost", "t", "c"), dg.build_inert_tool()()]
+    for r in results:
+        assert "status" not in r and isinstance(r["ok"], bool)

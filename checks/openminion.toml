@@ -12,7 +12,7 @@ docs_url = "https://github.com/openminion/openminion/tree/main/examples"
 # as "known: #N" and the step is not sent to the diagnosis agent when all its failures are known.
 # `fixed_in` is the first OpenMinion release without the problem. On that release or later, a passing assertion
 # is reported as "fixed in <version>" and a failing one as a regression (and is diagnosed).
-# Status as of 2026-10-15; fixed_in versions checked with the 0.1.5 runs in smokejack-out/live-015.
+# Status as of 2026-10-17; fixed_in versions checked with the runs in smokejack-out/live-015 and live-017.
 [[known]]
 ref = "#248"
 title = "@tool functions are hidden from the model (profile_inactive)"
@@ -41,18 +41,20 @@ url = "https://github.com/openminion/openminion/issues/257"
 status = "closed"
 fixed_in = "0.1.5"
 
-# Open on 0.1.5. Smokejack works around both, see src/smokejack/diagnose.py.
+# Fixed in 0.1.6. Smokejack still falls back to its workarounds on 0.1.4 and 0.1.5, see src/smokejack/diagnose.py.
 [[known]]
 ref = "#269"
 title = "Agent(tools=[]) exposes every default tool; no tool-free turn"
 url = "https://github.com/openminion/openminion/issues/269"
-status = "open"
+status = "closed"
+fixed_in = "0.1.6"
 
 [[known]]
 ref = "#270"
 title = "approval_callback is not called for action-policy confirmations"
 url = "https://github.com/openminion/openminion/issues/270"
-status = "open"
+status = "closed"
+fixed_in = "0.1.6"
 
 # ---------------------------------------------------------------------------
 [[step]]
@@ -167,7 +169,7 @@ title = "SDK example: Pydantic-validated output"
 command = ["python", "examples/sdk/structured_output.py"]
 doc = "examples/sdk/README.md"
 timeout = 300
-model_dependent = "the schema is not sent to the model and the agent keeps its tools, so a weak model may call a tool (#269) or answer with a policy confirmation text (#270) instead of JSON"
+model_dependent = "the schema is not sent to the model and the agent keeps its default tools, so a weak model may call tools or answer in prose instead of JSON; on 0.1.7 the run ended with \"Coding planner did not return a valid CodingPlan\""
 
 [[step.assert]]
 kind = "output"
@@ -327,7 +329,7 @@ title = "SDK example: structured answer with error handling"
 command = ["python", "examples/sdk/error_handling.py"]
 doc = "examples/sdk/README.md"
 timeout = 300
-model_dependent = "the question invites a web search and the schema is not sent to the model, so the reply may be prose instead of JSON"
+model_dependent = "the question invites a web search and the schema is not sent to the model, so the reply may be prose instead of JSON; on 0.1.7 the run ended with \"internal decision error\""
 
 [[step.assert]]
 kind = "output"
