@@ -80,6 +80,9 @@ class Step:
     model_dependent: str = ""  # the reason, empty when the step is deterministic
 
 
+SYMPTOMS = ("", "tool_hidden")
+
+
 @dataclass
 class KnownIssue:
     ref: str  # "#248"
@@ -87,6 +90,9 @@ class KnownIssue:
     url: str
     status: str = ""  # free text such as "fixed on dev, not released"
     fixed_in: str = ""  # first release without the problem, e.g. "0.1.5"; empty while unfixed
+    # what the problem looks like in telemetry; "tool_hidden" means a regression needs the step's tools hidden
+    # from the model (no entry LLM call with exposed_tool_count / tool_schema_count >= 1)
+    symptom: str = ""
 
     def fixed_by(self, version: str) -> bool:
         """True when the installed version already has the fix."""
@@ -208,7 +214,11 @@ def parse_checks(data: dict, source: Path | None = None) -> CheckFile:
     for i, raw in enumerate(data.get("known", [])):
         ref = _require(raw, "ref", f"known[{i}]", str)
         known[ref] = KnownIssue(ref, str(raw.get("title", "")), _require(raw, "url", f"known[{i}]", str),
-                                str(raw.get("status", "")), str(raw.get("fixed_in", "")))
+                                str(raw.get("status", "")), str(raw.get("fixed_in", "")),
+                                str(raw.get("symptom", "")))
+        if known[ref].symptom not in SYMPTOMS:
+            raise CheckFileError(f"known[{i}]: unknown symptom '{known[ref].symptom}' "
+                                 f"(use one of {', '.join(s for s in SYMPTOMS if s)})")
     for st in steps:
         for a in st.assertions:
             if a.known and a.known not in known:

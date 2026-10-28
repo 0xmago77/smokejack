@@ -174,7 +174,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     kinds = [(st.get("triage") or {}).get("kind") for st in report["steps"]]
     detail = ", ".join(f"{n} {label}" for n, label in
                        ((kinds.count("known"), "known upstream"), (kinds.count("model-dependent"), "model-dependent"),
-                        (kinds.count("regression"), "regression"))
+                        (kinds.count("regression"), "regression"),
+                        (kinds.count("policy-confirmation"), "policy confirmation"))
                        if n)
     fixed = kinds.count("fixed")
     print(f"{s['pass']} passed" + (f" ({fixed} with a fix confirmed)" if fixed else "") + f", {s['fail']} failed" + (f" ({detail})" if detail else "")

@@ -53,6 +53,8 @@ def _note(old: dict | None, new: dict | None) -> str:
         return "regression: reported as fixed, fails again"
     if kind == "known":
         return "still failing, known upstream"
+    if kind == "policy-confirmation":
+        return "stopped at a policy confirmation"
     if kind == "model-dependent":
         return "still failing, depends on the model"
     if t.get("fixed"):

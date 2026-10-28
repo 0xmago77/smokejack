@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from .checks import CheckFile
-from .diagnose import DiagnosisOutcome
+from .diagnose import DiagnosisOutcome, pending_confirmation
 from .redact import Redactor
 from .runner import StepResult
 
@@ -20,6 +21,29 @@ def _assertion_rows(r: StepResult) -> list[dict]:
     ]
 
 
+_CONFIRM_FIELD = re.compile(r"^\s*(Risk|Reason):\s*(\S.*?)\s*$", re.M)
+
+
+def exposed_tools(r: StepResult) -> int | None:
+    """Most tools the model was offered in an entry LLM call, or None when telemetry does not say."""
+    seen = [ev.get("exposed_tool_count", ev.get("tool_schema_count")) for ev in r.key_events
+            if ev.get("event") == "llm.call.completed" and ev.get("purpose", "entry") == "entry"]
+    seen = [n for n in seen if isinstance(n, int)]
+    return max(seen) if seen else None
+
+
+def policy_block(r: StepResult) -> dict | None:
+    """The step stopped at an action-policy confirmation: a prompt in stdout or policy.applied REQUIRE_CONFIRMATION."""
+    found = pending_confirmation(r.stdout)
+    in_telemetry = any(ev.get("event") == "policy.applied" and str(ev.get("outcome", "")).upper() == "REQUIRE_CONFIRMATION"
+                       for ev in r.key_events)
+    if not found and not in_telemetry:
+        return None
+    fields = dict(_CONFIRM_FIELD.findall(r.stdout or "")) if found else {}
+    return {"tool": found[0] if found else "", "risk": fields.get("Risk", ""), "reason": fields.get("Reason", ""),
+            "source": "stdout and telemetry" if found and in_telemetry else ("stdout" if found else "telemetry")}
+
+
 def triage_for(r: StepResult, checks: CheckFile) -> dict | None:
     """Why a failing step failed, as far as the check file knows without a model."""
     def entry(k):
@@ -29,9 +53,27 @@ def triage_for(r: StepResult, checks: CheckFile) -> dict | None:
         if r.fixed_confirmed:
             return {"kind": "fixed", "refs": [entry(checks.known[x]) for x in r.fixed_confirmed], "note": ""}
         return None
-    if r.regressions:
-        return {"kind": "regression", "refs": [entry(checks.known[x]) for x in r.regressions],
+    exposed = exposed_tools(r)
+    block = policy_block(r)
+    if block and exposed != 0:
+        # the model saw the tool and called it; the action policy held the call for a human
+        what = block["tool"] or "a tool call"
+        detail = ", ".join(f"{k} {block[k]}" for k in ("risk", "reason") if block[k])
+        not_refs = [x for x in r.regressions + r.known_refs if checks.known[x].symptom == "tool_hidden"]
+        note = (f"{what} stopped at an action-policy confirmation" + (f" ({detail})" if detail else "")
+                + (f"; the tool was exposed to the model (exposed_tool_count={exposed})" if exposed else "")
+                + (f", so this is not {', '.join(not_refs)}" if not_refs else ""))
+        return {"kind": "policy-confirmation", "refs": [], "note": note, "policy": block}
+    # a "tool hidden" issue cannot explain a step whose tools were offered to the model
+    hidden_only = {x for x in r.regressions if checks.known[x].symptom == "tool_hidden" and exposed}
+    regressions = [x for x in r.regressions if x not in hidden_only]
+    if regressions:
+        return {"kind": "regression", "refs": [entry(checks.known[x]) for x in regressions],
                 "note": "this problem was reported as fixed in the installed version and fails again"}
+    if hidden_only and not r.known_refs:
+        return {"kind": "unexplained", "refs": [],
+                "note": f"not {', '.join(sorted(hidden_only))}: the tool was exposed to the model "
+                        f"(exposed_tool_count={exposed})"}
     refs = [entry(k) for k in (checks.known[x] for x in r.known_refs)]
     if refs and r.unexplained == 0:
         return {"kind": "known", "refs": refs, "note": ""}
@@ -53,6 +95,10 @@ def triage_label(t: dict | None) -> str:
     if t["kind"] == "unexplained" and t.get("fixed"):
         fx = t["fixed"]
         return f"unexplained (fixed in {fx[0].get('fixed_in')}: {', '.join(x['ref'] for x in fx)})"
+    if t["kind"] == "policy-confirmation":
+        p = t.get("policy") or {}
+        return "policy confirmation" + (f": {p['tool']}" if p.get("tool") else "") + (
+            f" (Risk: {p['risk']})" if p.get("risk") else "")
     fixed_in = next((x["fixed_in"] for x in t["refs"] if x.get("fixed_in")), "")
     return {"fixed": f"fixed in {fixed_in}: {refs}", "regression": f"REGRESSION: {refs} (fixed in {fixed_in})",
             "known": f"known: {refs}", "model-dependent": "model-dependent" + (f" (see {refs})" if refs else ""),

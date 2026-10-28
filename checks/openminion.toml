@@ -19,6 +19,7 @@ title = "@tool functions are hidden from the model (profile_inactive)"
 url = "https://github.com/openminion/openminion/issues/248"
 status = "closed, fixed by PR 250"
 fixed_in = "0.1.5"
+symptom = "tool_hidden"  # only a regression when the entry call offered the model no tools
 
 [[known]]
 ref = "#251"
