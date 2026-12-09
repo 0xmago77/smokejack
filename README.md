@@ -1,288 +1,65 @@
 # Smokejack
 
-Smokejack is a small Python tool built on the OpenMinion 0.1 Python SDK. It has two commands.
+Smokejack is a local-first Python CLI built on the **OpenMinion `0.1` Python SDK** (verified through **`openminion==0.1.25`**) for **Cortensor Hackathon #5** ([DoraHacks #2418](https://dorahacks.io/hackathon/2418/detail)). It ships two commands for OpenMinion builders:
 
-- `smokejack doctor` runs a project's documented examples the way a new builder would, checks the
-  results against facts (exit codes, output patterns, OpenMinion telemetry events), and, for every failing
-  step, lets an OpenMinion agent investigate and write an issue draft.
-- `smokejack gate` takes an MCP server command, lists its tools through OpenMinion's own MCP code, sorts
-  every tool into allow / ask / deny, and patches `agents.json` with an OpenMinion permission policy.
+- **`smokejack gate`** discovers an MCP server's tools through OpenMinion's own `MCPFleetManager.discover_tools()`, classifies each tool into `allow` / `ask` / `deny`, highlights where Smokejack disagrees with OpenMinion's default posture, and writes an exact-name `action_policy` + `mcp_exposure` patch into `agents.json` (with backup and parse-back verification). Works offline in ~2 seconds with no API key.
+- **`smokejack doctor`** runs a project's documented OpenMinion examples in fresh isolated `OPENMINION_HOME` directories, asserts against deterministic facts (exit codes, regex patterns, read-only SQLite telemetry in `telemetry.db`), triages known issues vs regressions, and lets an OpenMinion SDK diagnosis agent investigate unexplained failures, deduplicate against upstream GitHub issues/PRs, and draft an issue behind an approval gate.
 
-It was written for the Cortensor Hackathon #5. The findings about OpenMinion's building blocks are in
-[docs/building-blocks.md](docs/building-blocks.md) and [docs/what-we-learned.md](docs/what-we-learned.md).
+Across OpenMinion `0.1.4` through `0.1.25`, running Smokejack and testing the SDK directly produced **11 upstream issue reports** (10 confirmed and fixed upstream) and **3 merged upstream fix PRs** ([`#514`](https://github.com/openminion/openminion/pull/514), [`#656`](https://github.com/openminion/openminion/pull/656), [`#728`](https://github.com/openminion/openminion/pull/728)) plus 1 open CI-green PR ([`#921`](https://github.com/openminion/openminion/pull/921)).
 
-Smokejack never posts to GitHub. It never writes provider keys anywhere: keys come from the environment only.
+- Building blocks note: [docs/building-blocks.md](docs/building-blocks.md) (also mirrored at [BUILDING_BLOCKS_TESTED.md](BUILDING_BLOCKS_TESTED.md))
+- Actionable feedback note: [docs/what-we-learned.md](docs/what-we-learned.md) (also mirrored at [WHAT_WE_LEARNED.md](WHAT_WE_LEARNED.md))
+- Redacted `openminion==0.1.25` evidence: [docs/evidence/2026-12-09-0.1.25/](docs/evidence/2026-12-09-0.1.25/)
+
+Smokejack never posts to GitHub. It never writes provider keys to reports or issue drafts; `doctor` copies your `agents.json` template into a temporary `OPENMINION_HOME`, so keep provider keys in environment variables (such as `OPENROUTER_API_KEY`) rather than literal strings in `agents.json`.
 
 ## Setup
 
-Python 3.11 or newer.
+Python 3.11 or newer. Tested and verified on **`openminion==0.1.25`**.
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"        # installs openminion>=0.1.4,<0.2 and pytest; 0.1.7 is the tested release
+pip install "openminion==0.1.25" pytest
+pip install --no-deps -e .
 ```
 
-For `doctor` you need a checkout of the project to test and an `agents.json` that works for you
-(provider and model set up, key read from an environment variable such as `OPENROUTER_API_KEY`). Smokejack copies
-that file into a fresh temporary `OPENMINION_HOME` for every step, so the examples never touch your real home.
+### Quick offline verification (no API key required)
+
+Run the full 142-test offline suite and a live `smokejack gate` dry-run against the bundled stdio MCP server (`fixtures/mcp/tiny_server.py`):
 
 ```bash
-git clone https://github.com/openminion/openminion ~/src/openminion
-export OPENROUTER_API_KEY=...                       # never printed, never written to a report
-export SMOKEJACK_HOME_TEMPLATE=~/.openminion/agents.json
+./scripts/reproduce.sh
 ```
 
-## `smokejack doctor`
+Or run `smokejack gate` directly:
 
 ```bash
-smokejack doctor --target ~/src/openminion --yes
-smokejack doctor --target ~/src/openminion --no-model                  # steps and assertions only
-smokejack doctor --target ~/src/openminion --only tool_agent,delegation_handoff
-smokejack doctor --target ~/src/openminion --diagnose delegation_handoff --yes   # diagnose this failed step
+smokejack gate --trust --dry-run --config examples/agents.example.json -- python fixtures/mcp/tiny_server.py
 ```
-
-| Option | Meaning |
-| --- | --- |
-| `--target DIR` | Checkout whose examples run (default `.`). |
-| `--checks FILE` | Check file (default `checks/openminion.toml`). |
-| `--home-template FILE` | `agents.json` copied into each fresh home. Also read from `SMOKEJACK_HOME_TEMPLATE`. |
-| `--out DIR` | Output directory (default `./smokejack-out/<timestamp>/`). |
-| `--only IDS` | Comma-separated step ids. |
-| `--no-model` | No diagnosis agent, so no model calls beyond the examples themselves. |
-| `--diagnose IDS` | Diagnose only these failed steps, also ones the check file already explains. |
-| `--depth fast\|agent` | `fast` (default): Smokejack reads the evidence, the model judges it. `agent`: the model drives the read tools itself (3 to 7 minutes per step). |
-| `--keep-homes` | Keep the temporary homes (and the diagnosis home) for inspection. |
-| `--yes` | Approve the issue-draft write without asking (CI, demos). Without it you are asked y/N. |
-| `--diag-timeout S` | Seconds per diagnosis turn (default 420). |
-
-Output in `--out`: `report.md`, `report.json` and `issues/*.md`. The exit code is 0 when every step passes and 1
-otherwise.
-
-Each failing step gets a triage label from the check file, with no model call:
-
-- `known: #248`: every failed assertion is tied to a known upstream issue (link and status are in the report). These
-  steps are not sent to the diagnosis agent.
-- `model-dependent`: the step's outcome depends on what the model decides to do (for example whether it answers in JSON).
-  Also no diagnosis.
-- `fixed in 0.1.5: #248`: the step passes and an assertion that used to fail on an older release (tied to a known issue with
-  `fixed_in`) now holds.
-- `REGRESSION: #248 (fixed in 0.1.5)`: an assertion tied to an issue that the installed release should have fixed fails
-  again. These go to the diagnosis agent.
-- `unexplained`: nothing in the check file explains it. These go to the diagnosis agent.
-
-### The check file
-
-`checks/openminion.toml` lists the steps. Assertions read facts, not model text:
-
-```toml
-[[step]]
-id = "tool_agent"
-command = ["python", "examples/sdk/tool_agent.py"]
-timeout = 300
-hints = ["examples/sdk/tool_agent.py", "src/openminion/api/agent.py"]   # files the agent reads first
-
-[[step.assert]]
-kind = "exit_code"
-equals = 0
-
-[[step.assert]]
-kind = "telemetry"                      # read from $OPENMINION_HOME/.openminion/telemetry/telemetry.db
-event = "llm.call.completed"
-where = [{ field = "purpose", op = "==", value = "entry" }, { field = "tool_schema_count", op = ">=", value = 1 }]
-
-[[step.assert]]
-kind = "telemetry"
-event = "agent.turn.failed"
-expect = "absent"
-```
-
-Two optional pieces tie a step to what is already known:
-
-```toml
-[[known]]                                # once per upstream issue
-ref = "#248"
-title = "@tool functions are hidden from the model (profile_inactive)"
-url = "https://github.com/openminion/openminion/issues/248"
-status = "closed, fixed by PR 250"
-fixed_in = "0.1.5"                       # first release without the problem; enables "fixed in" and "REGRESSION"
-
-[[step.assert]]
-kind = "telemetry"
-# ...
-known = "#248"                           # if this assertion fails, say "known: #248"
-```
-
-A step can also set `config = { "runtime.chat_turn_timeout_seconds" = 240 }` (dotted keys written into the step's
-fresh `agents.json`) and `model_dependent = "reason"`.
-
-Assertion kinds: `exit_code` (`equals`), `stdout` / `stderr` / `output` (`matches`, `not_matches` regexes) and
-`telemetry` (`event`, `where` conditions with `== != >= <= > < in contains matches`, `expect = "present" | "absent"`,
-`min_count`, optional `session_prefix`). Telemetry is read with a read-only SQLite connection, limited to the time
-window of the step. `python` in a command means the interpreter running Smokejack, and console scripts such as
-`openminion` come from the same environment.
-
-The shipped file covers: `openminion doctor --check-turn`, the starter quickstart, and the SDK examples
-`tool_agent`, `structured_output`, `sessions`, `delegation` (handoff and subagent) and `error_handling`
-(normal, and with an invalid provider key).
-
-### `smokejack compare`
-
-```bash
-smokejack compare smokejack-out/live-phase2/report.json smokejack-out/live-015/report.json --out compare.md
-```
-
-Prints a before/after table of two `report.json` files: step, old status, new status, linked issue and a note
-(`fixed in 0.1.5`, `regression`, `still failing, known upstream`, `old problem fixed, now fails for another reason`, ...).
-
-### The diagnosis agent
-
-Smokejack's own agent is built with the SDK, which is also a test of it:
-
-- one shared `APIRuntime` for all diagnoses, and `Agent(runtime=rt, tools=[...], output_type=Diagnosis)`;
-- read-only `@tool` functions: `step_evidence`, `read_source` (confined to the target repo, no secret files),
-  `grep_source`, `search_upstream` (GitHub public search API for issues **and** pull requests, no token, cached on disk,
-  stops when the rate limit is hit);
-- one dangerous tool, `save_issue_draft`, which only runs after a human says yes;
-- two depths. In `fast` mode (the default) Smokejack reads the hinted source files, the telemetry facts and an
-  upstream search in plain code, then one structured turn turns that into a `Diagnosis`; the draft turn follows. This
-  takes roughly 50 to 100 seconds per step on `xiaomi/mimo-v2.6-flash`. In `agent` mode the model calls the read tools itself.
-  That is closer to what an agent would do, and 3 to 7 minutes per step on the same model, because every tool call is a
-  model call and OpenMinion adds hidden ones (see [docs/what-we-learned.md](docs/what-we-learned.md));
-- `Diagnosis` is a pydantic model (`summary`, `suspected_root_cause`, `file_refs`, `is_known_upstream`, `upstream_refs`,
-  `confidence`, `suggested_fix`). OpenMinion does not send the schema to the model, so the instructions spell out the
-  JSON shape.
-
-Four workarounds are applied at runtime and written to the report under "Diagnosis agent".
-The exposure workaround (1) is **probed first** and only applied when needed; the others are cheap and always on.
-Smokejack runs on 0.1.4 to 0.1.7. Each workaround is probed first and the native path is used when the installed
-release has fixed the problem (0.1.5 for #248, 0.1.6 for #269 and #270):
-
-1. **Tool exposure (#248).** On 0.1.4 a `@tool` function is registered but hidden from the model (`profile_inactive`).
-   Smokejack registers the tools the way `Agent` does (including the exposure profiles that 0.1.5 attaches to each tool
-   family), asks the exposure service whether they are visible, and only if they are hidden registers one default-active
-   `ToolExposureProfile`. The report says `native` (nothing needed) or `exposure_profile` (workaround used), with the
-   reason codes seen before. Live: `exposure_profile` on 0.1.4, `native` on 0.1.5.
-2. **Tools return dicts (#249).** A `str` return value was dropped by 0.1.4. #249 is closed in 0.1.5; Smokejack still
-   returns dicts, which work on both, and we did not re-test `str` returns.
-3. **No-tool turns (`Agent(tools=[])`, #269).** On 0.1.4 and 0.1.5 an empty tool list gives the model every built-in
-   tool, and the runtime rejects an explicit empty allowlist. Fixed in 0.1.6: `tools=[]` means no tools. Smokejack checks
-   whether `Agent(tools=[])` puts `allowed_tools=[]` in the payload. If it does, it uses `tools=[]`; if not, it passes one
-   inert tool that is hidden from the model.
-4. **Policy risk for late tools.** Tools added by `Agent` after the runtime is built have no risk spec, so the policy
-   treats `READ_ONLY` tools as "write" and asks to confirm them. Smokejack registers the spec that
-   `derive_tool_risk_spec` would have produced.
-
-Approvals (#270): on 0.1.4 and 0.1.5 an action-policy confirmation comes back as reply text ("Policy confirmation
-required ... Reply exactly yes or allow_once") and `approval_callback` is never called. Since 0.1.6 the callback is called.
-Smokejack always passes an `approval_callback`. If the reply still contains a confirmation prompt, it reads the prompt,
-asks you y/N (or auto-approves with `--yes`), and answers `allow_once` or `deny` in the same session. The report counts
-how many approvals came through each route (0.1.7 run: 1 through the callback, 0 as text).
-
-Tool results: a tool that returns a dict with a `status` key is read by the runtime as the tool outcome, and any value
-other than `ok`, `success` or `running` is reported as a failure even though the function ran. Smokejack's tools return
-`{"ok": ...}` instead.
-An exact-name `ask` rule for `save_issue_draft` is added to the diagnosis agent's own temporary `agents.json`. In the same
-file Smokejack turns off memory, fact extraction, reflection and missions, which add model calls that a read-only
-investigation does not need.
-
-Everything written to reports and issue drafts goes through a redactor: API keys and bearer tokens, the values of
-environment variables with `KEY`, `TOKEN`, `SECRET` or `PASSWORD` in the name, your home directory (`~`), the target
-checkout (`<repo>`), temporary homes, host names, IP addresses and e-mail addresses.
-
-### Example
-
-Trimmed from a real run against OpenMinion 0.1.7 (`xiaomi/mimo-v2.6-flash` through OpenRouter, 9 steps, about 12 minutes
-including one diagnosis, `--yes`). The 0.1.4 run (an earlier revision of the check file) gave 2 passed, 7 failed; 0.1.5
-gave 6 passed, 3 failed.
-
-```text
-6 passed (3 with a fix confirmed), 3 failed (2 model-dependent), 0 could not run
-
-| Step | Status | Exit | Time | Triage | Failed assertions |
-| `doctor_check_turn`      | PASS | 0 | 28.8s  | -                                  | - |
-| `quickstart`             | PASS | 0 | 91.1s  | fixed in 0.1.5: #248               | - |
-| `tool_agent`             | PASS | 0 | 78.0s  | fixed in 0.1.5: #248               | - |
-| `structured_output`      | FAIL | 2 | 83.8s  | model-dependent                    | exit code == 0; stdout matches /"decision":\s*"/ ... |
-| `sessions`               | PASS | 0 | 310.1s | -                                  | - |
-| `delegation_handoff`     | FAIL | 0 | 42.8s  | unexplained (fixed in 0.1.5: #257) | ... tool.execution.completed where tool_name == 'transfer_to_researcher' ... |
-| `delegation_subagent`    | PASS | 0 | 41.9s  | -                                  | - |
-| `error_handling`         | FAIL | 2 | 33.0s  | model-dependent                    | exit code == 0; stdout matches /"answer":\s*"/ ... |
-| `error_handling_bad_key` | PASS | 1 | 6.1s   | fixed in 0.1.5: #251               | - |
-```
-
-`smokejack compare` on the 0.1.4 and 0.1.5 reports:
-
-```text
-| Step | Old | New | Issue | Note |
-| `quickstart`             | FAIL | PASS | #248 | fixed in 0.1.5 |
-| `tool_agent`             | FAIL | PASS | #248 | fixed in 0.1.5 |
-| `structured_output`      | FAIL | FAIL | -    | still failing, depends on the model |
-| `sessions`               | FAIL | PASS | #260 | fixed |
-| `delegation_handoff`     | FAIL | FAIL | #257 | old problem fixed, now fails for another reason |
-| `error_handling`         | FAIL | FAIL | -    | still failing, depends on the model |
-| `error_handling_bad_key` | FAIL | PASS | #251 | fixed in 0.1.5 |
-```
-
-Comparing 0.1.5 with 0.1.7 gives the same pass/fail result for all nine steps (6 passed, 3 failed both times).
-
-OpenMinion issues this project reported, and their status:
-
-| Issue | What | Status |
-| --- | --- | --- |
-| #248 | `@tool` hidden from the model | fixed in 0.1.5 |
-| #251 | provider failure returned as success | fixed in 0.1.5 |
-| #257 | handoff tools hidden | fixed in 0.1.5 |
-| #260 | `TurnTimeoutError` not exported | fixed in 0.1.5 |
-| #269 | `Agent(tools=[])` gives the model every tool | fixed in 0.1.6 |
-| #270 | `approval_callback` not called for confirmations | fixed in 0.1.6 |
-| N3 (being filed) | handoff `transfer_to_*` stops at "Risk: financial" | seen on 0.1.5; not seen on 0.1.7, see below |
-
-The `delegation_handoff` step is the one that keeps failing. On 0.1.4 the handoff tool was hidden (#257). On 0.1.5 it is
-exposed, but in 3 of 4 runs the call then stopped at a policy confirmation ("Risk: financial ... Reply exactly yes or
-allow_once"). We think the risk label comes from `PolicyCtl._infer_risk` guessing from substrings of the tool name (N3).
-On 0.1.7 the one run we made ended differently: the model never called the tool and answered that no plan was attached.
-That does not show N3 is fixed, only that this run did not reach it.
-
-The whole run is not expected to be green: `model-dependent` steps change from run to run, and timings on a hosted
-model vary a lot (`sessions` took 53 s on 0.1.5 and 310 s on 0.1.7).
 
 ## `smokejack gate`
 
 ```bash
-smokejack gate --dry-run -- python fixtures/mcp/tiny_server.py
+smokejack gate --trust --dry-run --config examples/agents.example.json -- python fixtures/mcp/tiny_server.py
 smokejack gate --trust --yes --config ~/.openminion/agents.json -- python fixtures/mcp/tiny_server.py
 ```
 
-1. Smokejack asks before starting the server: a stdio MCP server is code that runs on your machine, and OpenMinion
-   refuses to start an untrusted one. `--trust` skips the question.
-2. Tools are listed with `MCPFleetManager.discover_tools()`. No model is called.
-3. Each tool gets `allow`, `ask` or `deny` and a one-line reason. The decision uses OpenMinion's own posture
-   (annotations such as `readOnlyHint`) **and** Smokejack heuristics on the tool name, description and input schema
-   (command execution, file writes and deletes, network, secrets, payments). The output shows where the two disagree,
-   for example an un-annotated `exec_task` that OpenMinion treats as an ordinary write tool.
-4. The patch for `agents.json` has three parts: exact-name `action_policy.rules` (`mcp.<server>.<tool>` with `auto`,
-   `ask`, `block`), a `runtime.mcp_servers[]` entry with `approval` and `tool_risk_overrides`, and
-   `agents.<id>.mcp_exposure.exclude_tools` for denied tools. If the agent has its own `action_policy`, the rules go
-   there, because that one wins over the top-level one. `policy.yaml` is not touched: agent turns ignore it.
-5. You see a diff and must approve (`--yes` approves for scripts). The old file is backed up as
-   `agents.json.bak-<timestamp>` and the new one is reloaded through OpenMinion's own config parser to confirm the rules
-   parse. If that check fails, the backup is restored.
+1. **Trust prompt:** Smokejack asks before spawning a stdio MCP server because running it executes code on your machine. Pass `--trust` for non-interactive runs or scripts.
+2. **SDK discovery:** Tools are listed through OpenMinion's own `MCPFleetManager.discover_tools()`. No model call is made.
+3. **Classification + disagreement table:** Each tool receives `allow`, `ask`, or `deny` with a one-line reason combining OpenMinion's posture (`readOnlyHint`, `openWorldHint`, risk tier) and Smokejack heuristics over tool name, description, and input schema (shell execution, file writes/deletes, network, secrets, payments). Where Smokejack is stricter than OpenMinion — such as an un-annotated `exec_task` that OpenMinion marks `WRITE_SAFE/medium` — the disagreement is surfaced explicitly.
+4. **Validated config patch:** Patches `agents.json` in three places: exact-name `action_policy.rules` (`mcp.<server>.<tool>` -> `auto`/`ask`/`block`), `runtime.mcp_servers[]` (`approval` + `tool_risk_overrides`), and `agents.<id>.mcp_exposure.exclude_tools` for denied tools. `policy.yaml` is intentionally untouched because SDK agent turns ignore it.
+5. **Backup & parse-back:** Shows a unified diff, requires explicit approval (or `--yes`), backs up the original file to `agents.json.bak-<timestamp>`, and reloads the patched file through OpenMinion's own config parser; if parsing fails, the backup is restored automatically.
 
-Other options: `--override TOOL=allow|ask|deny` (repeatable), `--name`, `--agent`, `--json`, and `--review`, which
-asks an OpenMinion agent (one model call, structured output) to second-guess only the ambiguous tools. The review is
-advisory unless you add `--apply-review`.
+Other options: `--override TOOL=allow|ask|deny` (repeatable), `--name`, `--agent`, `--json`, and `--review` (advisory OpenMinion SDK structured-output second opinion on ambiguous tools; `--apply-review` to apply).
 
-Note that the patch sets `trusted: true` for the server. Annotations like `readOnlyHint` come from the server itself, so
-Smokejack lets a tool name that says "shell" override an annotation that says "read only".
+### Verified `gate` output (`openminion==0.1.25`, 2026-12-09)
 
-### Example
-
-Output of `smokejack gate --dry-run -- python fixtures/mcp/tiny_server.py` (the diff of the `agents.json` patch follows it):
+Full output in [docs/evidence/2026-12-09-0.1.25/gate-dry-run.txt](docs/evidence/2026-12-09-0.1.25/gate-dry-run.txt):
 
 ```text
 Server 'tiny_server': 5 tools
 
-tool        smokejack  openminion
+tool        smokejack  openminion                 note
 ----------  ---------  -------------------------  ------------------
 read_file   ALLOW      READ_ONLY/low
 write_file  ASK        WRITE_SAFE/medium
@@ -290,35 +67,116 @@ run_shell   DENY       POWER_USER/high+dangerous  differs (stricter)
 fetch_url   ASK        WRITE_SAFE/medium
 exec_task   DENY       WRITE_SAFE/medium          differs (stricter)
 
-- read_file: Allow: read verb in the name, no write, exec, network or secret signal. The server marks it readOnlyHint.
-- write_file: Ask: changes files or state at a path argument.
-- run_shell: Denied: runs commands or code; allow it explicitly with --override if you need it.
-- fetch_url: Ask: reaches outside the machine (annotation openWorldHint).
-- exec_task: Denied: runs commands or code; allow it explicitly with --override if you need it.
-
 Where Smokejack and OpenMinion's own posture disagree:
 - run_shell: OpenMinion would ask (POWER_USER, risk high); Smokejack says deny.
 - exec_task: OpenMinion would ask (WRITE_SAFE, risk medium); Smokejack says deny.
 ```
 
+## `smokejack doctor`
+
+For live `doctor` runs you need a checkout of the target repo (`openminion/openminion`) and an `agents.json` template referencing an environment variable key (see `examples/agents.example.json`):
+
+```bash
+git clone --depth 1 --branch v0.1.25 https://github.com/openminion/openminion ~/src/openminion
+export OPENROUTER_API_KEY=...
+export SMOKEJACK_HOME_TEMPLATE=examples/agents.example.json
+
+smokejack doctor --target ~/src/openminion --no-model
+smokejack doctor --target ~/src/openminion --only delegation_handoff --diagnose delegation_handoff --yes
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--target DIR` | Checkout whose documented examples run (default `.`). |
+| `--checks FILE` | Check file (default `checks/openminion.toml`). |
+| `--home-template FILE` | `agents.json` copied into each isolated temp home (or `SMOKEJACK_HOME_TEMPLATE`). |
+| `--out DIR` | Output directory (default `./smokejack-out/<timestamp>/`). |
+| `--only IDS` | Comma-separated step ids. |
+| `--no-model` | Run steps and deterministic assertions only (no diagnosis agent). |
+| `--diagnose IDS` | Force diagnosis on specific failing steps (even if already explained by the check file). |
+| `--depth fast\|agent` | `fast` (default): reads hinted source/telemetry/upstream in Python, then runs one structured SDK turn + approval-gated draft turn (~35–100s). `agent`: tool-calling OpenMinion agent loop driving read tools directly. |
+| `--keep-homes` | Keep temporary homes for post-run inspection. |
+| `--yes` | Approve issue-draft writes non-interactively (otherwise prompts y/N). |
+| `--diag-timeout S` | Seconds per diagnosis turn (default `420`). |
+
+Output in `--out`: `report.md`, `report.json`, and `issues/*.md`. Exit code is `0` when every step passes and `1` otherwise.
+
+### Verified `doctor` run (`openminion==0.1.25`, 2026-12-09)
+
+Full redacted reports: [doctor-report.md](docs/evidence/2026-12-09-0.1.25/doctor-report.md) and [diagnosis-report.md](docs/evidence/2026-12-09-0.1.25/diagnosis-report.md) (`xiaomi/mimo-v2.6-flash` via OpenRouter, tag `v0.1.25` commit `19ec40c`). Across SDK releases, `doctor` tracked the progression from **2/9 passed on `0.1.4`** to **6/9 passed on `0.1.25`**:
+
+| Step | `0.1.4` | `0.1.25` (2026-12-09) | Time (`0.1.25`) | Triage / Notes |
+| --- | --- | --- | ---: | --- |
+| `doctor_check_turn` | PASS | **PASS** | 14.4s | CLI smoke turn healthy |
+| `quickstart` | FAIL | **PASS** | 10.3s | Fixed in `0.1.5` (`#248`) |
+| `tool_agent` | FAIL | **PASS** | 14.2s | Fixed in `0.1.5` (`#248`), then fixed again after `0.1.11` risk regression by our **PR `#514`** |
+| `structured_output` | FAIL | FAIL | 46.7s | Policy confirmation (`exec.run`) / model-dependent JSON output |
+| `sessions` | FAIL | **PASS** | 91.4s | Passes with 240s timeout |
+| `delegation_handoff` | FAIL | FAIL | 19.0s | Tool exposed (`#257` fixed); stops at `UNKNOWN_REVERSIBILITY` confirmation (`#526`; our **PR `#656`** prints the clear pause notice live in `0.1.25`) |
+| `delegation_subagent` | PASS | **PASS** | 20.8s | Bounded subagent completes cleanly |
+| `error_handling` | FAIL | FAIL | 21.0s | Model-dependent JSON formatting |
+| `error_handling_bad_key` | FAIL | **PASS** | 6.1s | Fixed in `0.1.5` (`#251`); cleanly exits `1` on invalid key |
+
+On the live `--diagnose delegation_handoff --yes` run against `0.1.25`, the diagnosis agent initialized with `tool exposure: native`, ran 6 LLM calls in `36.8s`, queried GitHub upstream issues automatically, matched `#284`, and suppressed a duplicate issue draft.
+
+### How the diagnosis agent uses the OpenMinion SDK
+
+- Shared `APIRuntime.from_config_path(...)` + `Agent(runtime=rt, tools=[...], output_type=Diagnosis, approval_callback=...)`
+- Four read-only `@tool(min_scope="READ_ONLY", idempotent=True)` tools (`step_evidence`, `read_source`, `grep_source`, `search_upstream`) plus one approval-gated dangerous tool (`save_issue_draft`)
+- Compatibility probing across `0.1.4`–`0.1.25`: the tool-exposure probe (`native` vs `exposure_profile`) and approval routing counts (`approval_callback` vs text confirmation) are written directly under `"Diagnosis agent"` in `report.md`; dict tool returns (`#249`), native `Agent(tools=[])` detection (`#269`), and late-tool risk spec registration run automatically.
+- All outputs pass through `Redactor`, stripping API keys/tokens, `KEY`/`TOKEN`/`SECRET`/`PASSWORD` env values, home paths, target paths, hostnames, IP addresses, and emails.
+
+## Upstream Impact on `openminion/openminion` (`@0xmago77`)
+
+### Substantive Fix PRs Submitted by `@0xmago77` (All Post-Kickoff)
+
+| PR | Date (UTC) | Scope | Status |
+| --- | --- | --- | --- |
+| [`#514`](https://github.com/openminion/openminion/pull/514) | 2026-10-29 → merged 2026-11-06 | `fix(examples): declare tool_agent lookup_order as read-only` (fixes `#464` + regression test) | **Merged** |
+| [`#656`](https://github.com/openminion/openminion/pull/656) | merged 2026-11-06 | `docs(sdk): show the handoff approval pause in the delegation example` | **Merged** |
+| [`#728`](https://github.com/openminion/openminion/pull/728) | merged 2026-11-13 | `fix(examples): report handoff denial accurately` (Refs `#526` + runtime tests) | **Merged** |
+| [`#921`](https://github.com/openminion/openminion/pull/921) | open (updated 2026-12-04) | `chore(brain): replace retired Gemini 2.5 OpenRouter targets` (`18/18` hosted CI checks green) | **Open** |
+
+### Issues Filed by `@0xmago77`
+
+| Issue | Filed (UTC) | Period | Summary | Status |
+| --- | --- | --- | --- | --- |
+| [`#284`](https://github.com/openminion/openminion/issues/284) | 2026-10-17 | Post-kickoff | Handoff `transfer_to_*` stops at `"Risk: financial"` from tool-name substring inference | Closed (`PR #367`, `0.1.11`) |
+| [`#464`](https://github.com/openminion/openminion/issues/464) | 2026-10-28 | Post-kickoff | `examples/sdk/tool_agent.py` hits policy confirmation since `0.1.11` | Closed (**our PR `#514`**) |
+| [`#526`](https://github.com/openminion/openminion/issues/526) | 2026-10-29 | Post-kickoff | `examples/sdk/delegation.py --mode handoff` always pauses at policy confirmation | Open (`awaiting-release`; **our PRs `#656`, `#728`** merged) |
+| [`#257`](https://github.com/openminion/openminion/issues/257)–[`#262`](https://github.com/openminion/openminion/issues/262) | 2026-10-14 | Pre-kickoff* | Handoff tools hidden (`#257`), timeout leak (`#258`), `tool()` drops options (`#259`), `TurnTimeoutError` not exported (`#260`), `resolve_approval` silent `False` (`#261`), unvalidated MCP `risk_levels` (`#262`) | All 6 closed (`fixed-in:0.1.5`) |
+| [`#269`](https://github.com/openminion/openminion/issues/269), [`#270`](https://github.com/openminion/openminion/issues/270) | 2026-10-15 | Pre-kickoff* | `Agent(tools=[])` exposes all default tools (`#269`); `approval_callback` never fired for action-policy asks (`#270`) | Both closed (`0.1.6`) |
+
+*Reproduced from other reporters (not filed by this project):* [`#248`](https://github.com/openminion/openminion/issues/248) (`@tool` hidden on `0.1.4`, fixed `0.1.5`), [`#249`](https://github.com/openminion/openminion/issues/249) (`str` tool returns dropped, fixed `0.1.5`), and [`#251`](https://github.com/openminion/openminion/issues/251) (provider auth error returned as reply text, fixed `0.1.5`).
+
+## Security Model & Trust Boundaries
+
+- **`smokejack gate` is a policy assistant, not a sandbox:** It classifies tools from server-supplied names, descriptions, schemas, and MCP annotations. A malicious MCP server could still name a destructive tool `read_file`; `--trust` executes the target stdio command on your machine, and the generated patch sets `trusted: true` in `agents.json`. Always review the diff and use `--override TOOL=ask|deny` for untrusted servers.
+- **`smokejack doctor` executes commands from the check file:** Treat third-party `.toml` check files as code.
+- **Best-effort secret-file filtering:** `read_source` / `grep_source` block common secret filename patterns (`.env*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa*`, `id_ed25519*`, `credentials*`, `*secret*`, `config*.json`) and redact known key/token shapes, but cannot guarantee every custom secret file is caught. Keep literal secrets out of target repos and `agents.json`.
+
+## Build History & Disclosure
+
+In the interest of full transparency for Cortensor Hackathon #5 judges:
+
+- **Pre-kickoff exploration (14–15 Oct 2026, before the 16 Oct 07:00 UTC kickoff):** An early local prototype of Smokejack, its initial offline test suite, and the first 8 upstream bug reports (`#257`–`#262` on 14 Oct; `#269`–`#270` on 15 Oct) were created while exploring OpenMinion `0.1.4`–`0.1.5` ahead of kickoff. The first git commit (`ffebb6f`, 17 Oct 2026) imported that initial scaffold.
+- **Post-kickoff work (16 Oct – 9 Dec 2026):** OpenMinion `0.1.7`–`0.1.25` compatibility & native `tools=[]` / `ok`-keyed results (`fb586a6`), `policy-confirmation` triage classifier (`376f39f`), post-kickoff bug reports (`#284`, `#464`, `#526`), **3 merged upstream fix PRs** (`#514`, `#656`, `#728`) and open PR `#921`, hardened secret-file filtering & sample config (`a60849b`), full redacted `openminion==0.1.25` live evidence + reproduce script + GitHub Actions CI (`f7a9f8d`), and updated Hackathon #5 documentation and demo video.
+- **AI-assisted development:** Built with AI coding assistance (Claude Code & Antigravity), directed, tested, and verified by `@0xmago77`.
+
 ## Tests
 
 ```bash
-pytest
+pytest -q
 ```
 
-The suite runs offline: no network and no model. It uses a fixture database for telemetry assertions, a real stdlib MCP
-server (`fixtures/mcp/tiny_server.py`) for discovery and classification, OpenMinion's own parser for the policy parse-back, a
-fake GitHub fetcher for the upstream search, and a fake `Agent` for the diagnosis flow.
+142 offline tests run with no network and no API key using a fixture telemetry SQLite DB, the real stdlib stdio MCP server (`fixtures/mcp/tiny_server.py`), OpenMinion's own config parser, a fake GitHub fetcher, and a fake `Agent`.
 
 ## Credits
 
-- [OpenMinion](https://github.com/openminion/openminion) (Apache-2.0): the SDK that both commands are built on, and
-  the project whose examples `doctor` checks.
-- [Pydantic](https://github.com/pydantic/pydantic) (MIT), used for the `Diagnosis` model.
-- [Hatch](https://github.com/pypa/hatch) (MIT) for packaging, [pytest](https://github.com/pytest-dev/pytest) (MIT) for tests.
-- The issue drafts follow the structure of OpenMinion issue #236.
+- [OpenMinion](https://github.com/openminion/openminion) (Apache-2.0)
+- [Pydantic](https://github.com/pydantic/pydantic) (MIT)
+- [Hatch](https://github.com/pypa/hatch) (MIT) and [pytest](https://github.com/pytest-dev/pytest) (MIT)
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE).

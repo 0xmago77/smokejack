@@ -1,4 +1,4 @@
-# What we learned building on OpenMinion 0.1.4 to 0.1.7
+# What we learned building on OpenMinion 0.1.4 to 0.1.25
 
 Feedback from building Smokejack on the Python SDK, in the order a new builder hits it. Every item says what
 we saw. Issue numbers are on `openminion/openminion`. All numbers come from runs with `xiaomi/mimo-v2.6-flash`
@@ -156,3 +156,9 @@ rejected authentication ...` and exited 2, not 1 with `provider failed`. The fai
 The Cortensor documentation points to a Discord invite (`discord.gg/cortensor`) that was invalid when we
 tried it in mid-October 2026. A builder who gets stuck on setup has no working place to ask. We did not run
 the Cortensor provider (no node was available); all model calls in this project went through OpenRouter.
+## 11. What changed from `0.1.11` to `0.1.25` (and the 3 fix PRs we landed)
+
+- **Undeclared `@tool` risk metadata (`0.1.11`, `#284` → `#464` → merged PR `#514`):** After our `#284` report, upstream PR `#367` (in `0.1.11`) required declared risk metadata for temporary SDK and handoff tools instead of guessing from tool-name substrings. That made the official `examples/sdk/tool_agent.py` pause on confirmation because `lookup_order` had no `min_scope="READ_ONLY"`. Smokejack bisected the change to `0.1.11`, we filed `#464`, and our **PR `#514`** fixed the example + added regression tests (merged 6 Nov; `tool_agent` passes in `14.2s` on `0.1.25`).
+- **Handoff confirmation UX & `--approval deny` bug (`#526` → merged PRs `#656` & `#728`):** Because `Handoff` tools still trigger `REQUIRE_CONFIRMATION` (`UNKNOWN_REVERSIBILITY`) on `0.1.15`–`0.1.25`, `examples/sdk/delegation.py --mode handoff` exited `0` without explaining why the handoff paused, and `--approval deny` misreported ordinary answers as denials. We filed `#526` and landed **PR `#656`** (clear handoff pause explanation, now visible in our `0.1.25` evidence) and **PR `#728`** (accurate handoff denial reporting + runtime tests, merged 13 Nov).
+- **Model catalog drift (open PR `#921`):** Retired Gemini 2.5 OpenRouter targets remained in the brain catalog; we opened **PR `#921`** to migrate them (`18/18` hosted CI checks green).
+- **MCP policy defaults:** Even on `0.1.25`, an un-annotated MCP tool like `exec_task` still defaults to `WRITE_SAFE/medium` rather than `POWER_USER/high+dangerous`, reinforcing why `smokejack gate`'s heuristic disagreement table and `tool_risk_overrides` remain directly useful to builders.
