@@ -10,6 +10,7 @@ Across OpenMinion `0.1.4` through `0.1.25`, running Smokejack and testing the SD
 - Building blocks note: [docs/building-blocks.md](docs/building-blocks.md) (also mirrored at [BUILDING_BLOCKS_TESTED.md](BUILDING_BLOCKS_TESTED.md))
 - Actionable feedback note: [docs/what-we-learned.md](docs/what-we-learned.md) (also mirrored at [WHAT_WE_LEARNED.md](WHAT_WE_LEARNED.md))
 - Redacted `openminion==0.1.25` evidence: [docs/evidence/2026-12-09-0.1.25/](docs/evidence/2026-12-09-0.1.25/)
+- Demo video (3:01, 1080p60): [Watch on YouTube](https://youtu.be/ok8g9PHhsXQ)
 
 Smokejack never posts to GitHub. It never writes provider keys to reports or issue drafts; `doctor` copies your `agents.json` template into a temporary `OPENMINION_HOME`, so keep provider keys in environment variables (such as `OPENROUTER_API_KEY`) rather than literal strings in `agents.json`.
 
