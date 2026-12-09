@@ -39,7 +39,7 @@ For the same failing step (`tool_agent`), before and after the changes in this p
 Most of the time left is the model itself: one `entry` call took 8 to 55 s depending on the moment.
 ## Re-verification on OpenMinion `0.1.25` (2026-12-09)
 
-Re-tested against PyPI `openminion==0.1.25` and upstream tag `v0.1.25` (`19ec40c`) — redacted reports committed in [docs/docs/evidence/2026-12-09-0.1.25/](docs/evidence/2026-12-09-0.1.25/):
+Re-tested against PyPI `openminion==0.1.25` and upstream tag `v0.1.25` (`19ec40c`) — redacted reports committed in [docs/evidence/2026-12-09-0.1.25/](docs/evidence/2026-12-09-0.1.25/):
 
 - **Offline test suite:** `142 passed` in `13.25s` with zero failures on `openminion==0.1.25`.
 - **MCP (`smokejack gate`):** `MCPFleetManager.discover_tools()`, posture extraction, disagreement detection (`run_shell`, `exec_task`), and OpenMinion config parse-back all pass cleanly on `0.1.25` ([gate-dry-run.txt](docs/evidence/2026-12-09-0.1.25/gate-dry-run.txt)).
