@@ -445,3 +445,13 @@ def test_tool_results_do_not_use_a_status_key(ctx):
     results = [tools["save_issue_draft"]("ghost", "t", "c"), dg.build_inert_tool()()]
     for r in results:
         assert "status" not in r and isinstance(r["ok"], bool)
+
+
+def test_confine_blocks_expanded_secret_file_patterns(tmp_path):
+    for name in (".env", "secrets.yaml", "api_secret.txt", "config.local.json", "cert.p12"):
+        p = tmp_path / name
+        p.write_text("dummy", encoding="utf-8")
+        assert dg._confine(tmp_path, name) is None
+    safe = tmp_path / "README.md"
+    safe.write_text("ok", encoding="utf-8")
+    assert dg._confine(tmp_path, "README.md") == safe.resolve()

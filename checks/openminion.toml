@@ -12,7 +12,7 @@ docs_url = "https://github.com/openminion/openminion/tree/main/examples"
 # as "known: #N" and the step is not sent to the diagnosis agent when all its failures are known.
 # `fixed_in` is the first OpenMinion release without the problem. On that release or later, a passing assertion
 # is reported as "fixed in <version>" and a failing one as a regression (and is diagnosed).
-# Status as of 2026-10-17; fixed_in versions checked with the runs in smokejack-out/live-015 and live-017.
+# Status as of 2026-12-09; verified across OpenMinion 0.1.4 through 0.1.25 (see docs/evidence/2026-12-09-0.1.25/).
 [[known]]
 ref = "#248"
 title = "@tool functions are hidden from the model (profile_inactive)"
@@ -56,6 +56,26 @@ title = "approval_callback is not called for action-policy confirmations"
 url = "https://github.com/openminion/openminion/issues/270"
 status = "closed"
 fixed_in = "0.1.6"
+
+[[known]]
+ref = "#284"
+title = "Handoff tools (transfer_to_*) stop at a Risk: financial confirmation from tool-name substrings"
+url = "https://github.com/openminion/openminion/issues/284"
+status = "closed, fixed by PR 367"
+fixed_in = "0.1.11"
+
+[[known]]
+ref = "#464"
+title = "examples/sdk/tool_agent.py stops at a policy confirmation when @tool omits risk metadata"
+url = "https://github.com/openminion/openminion/issues/464"
+status = "closed, fixed by PR 514"
+fixed_in = "0.1.20"
+
+[[known]]
+ref = "#526"
+title = "examples/sdk/delegation.py --mode handoff pauses at policy confirmation (UNKNOWN_REVERSIBILITY)"
+url = "https://github.com/openminion/openminion/issues/526"
+status = "open (awaiting-release); docs PR 656 and deny-output PR 728 merged"
 
 # ---------------------------------------------------------------------------
 [[step]]
@@ -289,8 +309,8 @@ where = [
   { field = "status", op = "==", value = "succeeded" },
 ]
 why = "the forced handoff tool must run"
-# Not tied to #257 (hidden tool, fixed in 0.1.5): on 0.1.5 the tool is exposed but the call stops at a policy
-# confirmation, see .brief/new-findings.md N3.
+# Not tied to #257 (hidden tool, fixed in 0.1.5): since 0.1.5 the tool is exposed, then stops at a policy
+# confirmation (originally #284; on 0.1.11+ tracked under #526 with PRs #656 and #728 merged).
 
 [[step.assert]]
 kind = "telemetry"
@@ -363,7 +383,8 @@ command = ["python", "examples/sdk/error_handling.py"]
 doc = "examples/sdk/error_handling.py"
 timeout = 300
 hints = ["examples/sdk/error_handling.py", "src/openminion/api/agent.py", "src/openminion/modules/llm/providers/contracts.py"]
-env = { OPENROUTER_API_KEY = "sk-or-invalid-key-for-smokejack-check" }
+# Deliberately invalid placeholder (not a real key) used to assert ProviderError handling
+env = { OPENROUTER_API_KEY = "invalid-test-key-for-smokejack-check" }
 
 [[step.assert]]
 kind = "exit_code"

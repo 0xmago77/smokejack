@@ -47,7 +47,20 @@ OUT_OF_BUDGET = {"error": "tool budget for this step is used up. Do not call mor
 MAX_READ_LINES = 200
 MAX_GREP_MATCHES = 40
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".mypy_cache", ".pytest_cache", "dist", "build"}
-SECRET_FILE_PATTERNS = (".env", ".env.*", "*.pem", "*.key", "id_rsa*", "*.p12", "credentials*")
+SECRET_FILE_PATTERNS = (
+    ".env",
+    ".env.*",
+    "*.pem",
+    "*.key",
+    "*.p12",
+    "*.pfx",
+    "id_rsa*",
+    "id_ed25519*",
+    "credentials*",
+    "secrets*",
+    "*secret*",
+    "config*.json",
+)
 PROFILE_ID = "smokejack_diag_tools"
 DIAG_LOOP_STEPS = 24
 
